@@ -43,6 +43,13 @@ tr.mine td{background:rgba(255,200,61,.1)}tr.mine td:first-child{box-shadow:inse
 .status{font-size:13px;color:var(--mute)}.err{color:#ff8a7a}
 .pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3ddc84;margin-right:6px;animation:p 2s infinite}
 @keyframes p{50%{opacity:.3}}@media(prefers-reduced-motion:reduce){.pulse{animation:none}}
+.ghead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+.ghead h1{font-size:26px;margin:0}.ghead button{min-height:34px;padding:2px 10px;font-size:14px}
+.games{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.gm{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:3px 8px;font-size:13px;line-height:1.3}
+.gm b{font-family:"Barlow Condensed";font-size:17px}.gm .clk{color:var(--mute);margin-left:4px}
+.gm.live{border-color:#3ddc84}
+.pl .tc{font-size:11px;opacity:.75}
 .score-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .score-h .t{font-family:"Barlow Condensed";font-weight:800;font-size:30px;line-height:1}
 .score-h .clk{color:var(--mute);font-size:14px}
@@ -64,18 +71,13 @@ details.byteam{margin-top:10px}details.byteam summary{cursor:pointer;color:var(-
 </style></head><body>
 <header class="band">
   <p class="sub" style="margin:0"><a href="./index.html" style="color:var(--gold)">← Newt Fantasy</a> · <span id="lg">Flight Football · loading…</span></p>
-  <h1 class="score-h"><span class="t" id="title">HOU at PIT</span><span class="clk" id="clock"></span></h1>
-  <div class="ctl">
-    <label class="sub" for="away">Game</label>
-    <select id="away"></select><span class="sub">at</span><select id="home"></select>
-    <button id="now">Refresh</button>
-    <span class="status" id="st"></span>
-  </div>
+  <div class="ghead"><h1 id="title">Live games</h1><button id="now">Refresh</button><span class="status" id="st"></span></div>
+  <div class="games" id="games"></div>
 </header>
 <main>
   <section class="band" style="padding-top:0">
     <div id="mt"></div>
-    <p class="status" style="margin:4px 0 0">Players listed are each team's starters in tonight's game. Refreshes every 30 s. Your matchup has the gold edge.</p>
+    <p class="status" style="margin:4px 0 0">Players listed are each team's starters in the games shown above. Refreshes every 30 s. Your matchup has the gold edge.</p>
     <details class="byteam"><summary>Starters by NFL team</summary><div class="board" id="board"></div></details>
   </section>
 </main>
@@ -89,10 +91,7 @@ let P={"3451":["Ka'imi Fairbairn","K","HOU"],"7569":["Nico Collins","WR","HOU"],
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const f1=n=>(Math.round((+n||0)*10)/10).toFixed(1);
-let names={}, week=null, game={away:'HOU',home:'PIT'}, nflScore=null, playersLoaded=false;
-try{const g=JSON.parse(localStorage.getItem('snfGame')||'null');if(g&&g.away&&g.home)game=g;}catch(e){}
-for(const id of ['away','home']){$(id).innerHTML=TEAMS.map(t=>`<option${t===game[id]?' selected':''}>${t}</option>`).join('');
-  $(id).onchange=()=>{game[id]=$(id).value;try{localStorage.setItem('snfGame',JSON.stringify(game))}catch(e){}tick()}}
+let names={}, week=null, games=[], gamesLive=false, playersLoaded=false;
 $('now').onclick=()=>tick();
 const j=u=>fetch(u,{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
 
@@ -109,26 +108,30 @@ async function loadPlayers(ids){
   const all=await j(API+'/players/nfl');playersLoaded=true;
   for(const id of ids){const p=all[id];if(p)P[id]=[`${p.first_name} ${p.last_name}`,p.position,p.team||''];}
 }
+// All games in progress right now (ESPN scoreboard). If none are live, fall back to today's games.
 async function loadNfl(){
+  const norm=a=>a==='WSH'?'WAS':a;
   try{const d=await j('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
-    const norm=a=>a==='WSH'?'WAS':a;
-    nflScore=null;
-    for(const e of d.events||[]){const c=e.competitions[0];const t={};for(const x of c.competitors)t[norm(x.team.abbreviation)]=x.score;
-      if(game.away in t&&game.home in t){nflScore={a:t[game.away],h:t[game.home],clock:c.status.type.shortDetail}}}
-  }catch(e){nflScore=null}
+    const all=(d.events||[]).map(e=>{const c=e.competitions[0];const h=c.competitors.find(x=>x.homeAway==='home')||c.competitors[1],a=c.competitors.find(x=>x.homeAway==='away')||c.competitors[0];
+      return {away:norm(a.team.abbreviation),home:norm(h.team.abbreviation),as:a.score,hs:h.score,state:c.status.type.state,clock:c.status.type.shortDetail,date:new Date(e.date)}});
+    const live=all.filter(g=>g.state==='in');
+    const today=new Date().toDateString();
+    gamesLive=live.length>0;
+    games=gamesLive?live:all.filter(g=>g.date.toDateString()===today);
+  }catch(e){games=[];gamesLive=false}
 }
 function render(ms){
   const byM={};for(const m of ms)(byM[m.matchup_id]=byM[m.matchup_id]||[]).push(m);
   const opp=m=>(byM[m.matchup_id]||[]).find(x=>x.roster_id!==m.roster_id);
-  const tonight={[game.away]:[],[game.home]:[]};
+  const tonight={};for(const g of games){tonight[g.away]=[];tonight[g.home]=[];}
   for(const m of ms)(m.starters||[]).forEach((id,i)=>{
     if(!id||id==='0')return;
     const isDef=TEAMS.includes(id);const info=isDef?[id+' D/ST','DEF',id]:P[id];
     if(!info||!(info[2] in tonight))return;
     tonight[info[2]].push({id,name:info[0],pos:info[1],pts:(m.starters_points||[])[i]||0,m,o:opp(m)});
   });
-  $('title').textContent=nflScore?`${game.away} ${nflScore.a} · ${game.home} ${nflScore.h}`:`${game.away} at ${game.home}`;
-  $('clock').textContent=nflScore?nflScore.clock:'';
+  $('title').textContent=gamesLive?`Live games (${games.length})`:games.length?"No games live · today's games":'No games live right now';
+  $('games').innerHTML=games.map(g=>`<span class="gm${g.state==='in'?' live':''}">${esc(g.away)} <b>${esc(g.as)}</b> · ${esc(g.home)} <b>${esc(g.hs)}</b><span class="clk">${esc(g.clock)}</span></span>`).join('');
   const side=(t,score)=>{const L=tonight[t].sort((a,b)=>b.pts-a.pts);
     return `<div class="side" style="--tint:${TINT[t]||'#1d2c24'}"><div class="top"><span class="code">${esc(t)}</span><span class="score">${score==null?'':esc(score)}</span></div>
     ${L.length?L.map(x=>{const me=x.m.roster_id===ME||(x.o&&x.o.roster_id===ME);const a=x.m,b=x.o;
@@ -136,14 +139,14 @@ function render(ms){
       <div class="who">Started by ${esc(names[a.roster_id]?.n)}${a.roster_id===ME?' (you)':''}</div>
       <div class="vs"><span>${esc(names[a.roster_id]?.n)} <b${a.points>=(b?.points||0)?' class="lead"':''}>${f1(a.points)}</b></span><span>vs</span><span>${esc(b?names[b.roster_id]?.n:'')} <b${b&&b.points>a.points?' class="lead"':''}>${b?f1(b.points):''}</b></span></div></div>`}).join('')
       :'<div class="empty">No league starters from this team.</div>'}</div>`};
-  $('board').innerHTML=side(game.away,nflScore?.a)+side(game.home,nflScore?.h);
+  $('board').innerHTML=games.map(g=>side(g.away,g.as)+side(g.home,g.hs)).join('')||'<div class="empty">No games to show.</div>';
   const rows=Object.values(byM).map(pair=>{pair.sort((a,b)=>(b.roster_id===ME)-(a.roster_id===ME));return pair});
   rows.sort((a,b)=>(b.some(x=>x.roster_id===ME))-(a.some(x=>x.roster_id===ME)));
-  const all=[...tonight[game.away],...tonight[game.home]];
+  const all=Object.values(tonight).flat();
   const short=n=>{const w=String(n).split(' ');return w.length>1&&!/D\/ST$/.test(n)?w[0][0]+'. '+w.slice(1).join(' '):n};
   const col=(x,o)=>{if(!x)return '<div></div>';const L=all.filter(p=>p.m.roster_id===x.roster_id).sort((p,q)=>q.pts-p.pts);
     return `<div><div class="tm"><span class="nmx">${esc(names[x.roster_id]?.n)}</span><b${x.points>=(o?.points||0)?' class="lead"':''}>${f1(x.points)}</b></div>
-    <div class="col">${L.length?L.map(p=>`<div class="pl"><span>${esc(short(p.name))} · ${esc(p.pos)}</span><b>${f1(p.pts)}</b></div>`).join(''):'<div class="none">No one tonight</div>'}</div></div>`};
+    <div class="col">${L.length?L.map(p=>`<div class="pl"><span>${esc(short(p.name))} · ${esc(p.pos)} <span class="tc">${esc(p.pos==='DEF'?'':P[p.id]?.[2]||'')}</span></span><b>${f1(p.pts)}</b></div>`).join(''):'<div class="none">No one playing</div>'}</div></div>`};
   $('mt').innerHTML=rows.map(([a,b])=>{const mine=a.roster_id===ME||b?.roster_id===ME;
     return `<div class="mu${mine?' mine':''}"><div class="row">${col(a,b)}${col(b,a)}</div></div>`}).join('');
 }
