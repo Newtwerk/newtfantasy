@@ -49,6 +49,20 @@
     const league = leagues[document.querySelector('#l')?.value || 0];
     if (!league) return;
 
+    if (waiverView === 'BO') {
+      output.innerHTML = `
+      <div id="waiver-tabs" role="tablist" aria-label="Waiver position tabs">
+        <button type="button" role="tab" data-pos="K" aria-selected="false">Kickers</button>
+        <button type="button" role="tab" data-pos="DEF" aria-selected="false">Defenses</button>
+        <button type="button" role="tab" data-pos="BO" class="active" aria-selected="true">Breakouts</button>
+      </div>
+      <p class="waiver-subtitle">Free agents stepping into bigger roles: backups to hurt starters, and players whose snaps or touches just jumped.</p>
+      <div id="bo-out"></div>`;
+      bindWaiverTabs();
+      if (window.NFBreakouts) window.NFBreakouts.render(output.querySelector('#bo-out'), league);
+      return;
+    }
+
     const week = Math.max(1, state?.week || 1);
     const key = scoringKey(league);
 
@@ -56,6 +70,7 @@
       <div id="waiver-tabs" role="tablist" aria-label="Waiver position tabs">
         <button type="button" role="tab" data-pos="K" class="${waiverView === 'K' ? 'active' : ''}" aria-selected="${waiverView === 'K'}">Kickers</button>
         <button type="button" role="tab" data-pos="DEF" class="${waiverView === 'DEF' ? 'active' : ''}" aria-selected="${waiverView === 'DEF'}">Defenses</button>
+        <button type="button" role="tab" data-pos="BO" class="${waiverView === 'BO' ? 'active' : ''}" aria-selected="${waiverView === 'BO'}">Breakouts</button>
       </div>
       <p class="waiver-subtitle">${waiverView === 'DEF' ? 'Compare your defense with the top projected free-agent streaming options.' : 'See the top projected free-agent kicker options.'}</p>
       <p class="status">Loading projections…</p>`;
@@ -111,6 +126,7 @@
         <div id="waiver-tabs" role="tablist" aria-label="Waiver position tabs">
           <button type="button" role="tab" data-pos="K" class="${waiverView === 'K' ? 'active' : ''}" aria-selected="${waiverView === 'K'}">Kickers</button>
           <button type="button" role="tab" data-pos="DEF" class="${waiverView === 'DEF' ? 'active' : ''}" aria-selected="${waiverView === 'DEF'}">Defenses</button>
+        <button type="button" role="tab" data-pos="BO" class="${waiverView === 'BO' ? 'active' : ''}" aria-selected="${waiverView === 'BO'}">Breakouts</button>
         </div>
         <p class="waiver-subtitle">${waiverView === 'DEF' ? 'Compare your defense with the top projected free-agent streaming options.' : 'See the top projected free-agent kicker options.'}</p>
         ${cardHtml(current, top, waiverView, week)}
