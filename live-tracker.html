@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SNF league tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: stadium scoreboard at night, quick to read on a phone
+   IDEA: the jumbotron: two team halves, live numbers, league matchups under it
+   PICTURE: the split board with each team's league starters and their matchup scores
+   COLOUR and TYPE: turf-dark ground, each half tinted by its team, gold accent; Barlow Condensed figures
+   LAYOUT: game bar, two columns (stack under 600px), full matchup table, footer status */
+:root{color-scheme:dark;--bg:#0c1410;--panel:#16211b;--ink:#eef3ee;--mute:#9fb0a5;--line:#2a3a31;--gold:#ffc83d;--me:#ffc83d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+.band{padding:20px max(4vw,14px)}
+h1,h2,.num{font-family:"Barlow Condensed",Barlow,sans-serif}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:0 0 4px;text-wrap:balance}
+h2{font-size:22px;margin:0 0 10px}
+.sub{color:var(--mute);font-size:14px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+select,button{font:inherit;font-size:16px;min-height:44px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+button{cursor:pointer}button:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.side{border-radius:14px;padding:16px;background:linear-gradient(180deg,var(--tint) 0,var(--panel) 120px);border:1px solid var(--line)}
+.side .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.side .code{font-family:"Barlow Condensed";font-weight:800;font-size:40px;line-height:1}
+.side .score{font-family:"Barlow Condensed";font-weight:800;font-size:56px;line-height:1}
+.clock{text-align:center;color:var(--mute);font-size:14px;margin:8px 0}
+.p{border-top:1px solid var(--line);padding:10px 0}
+.p .nm{font-weight:600}.p .pts{float:right;font-family:"Barlow Condensed";font-weight:800;font-size:24px;line-height:1}
+.p .who{color:var(--mute);font-size:14px}
+.p.me{box-shadow:inset 4px 0 0 var(--me);padding-left:10px}
+.vs{display:flex;gap:6px;flex-wrap:wrap;font-size:14px;margin-top:4px}
+.vs b{font-family:"Barlow Condensed";font-size:18px}
+.empty{color:var(--mute);font-size:14px;padding:10px 0}
+table{width:100%;border-collapse:collapse}
+td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:14px}
+td.n{text-align:right;font-family:"Barlow Condensed";font-weight:800;font-size:24px;white-space:nowrap}
+tr.mine td{background:rgba(255,200,61,.1)}tr.mine td:first-child{box-shadow:inset 4px 0 0 var(--me)}
+.lead{color:var(--gold)}
+.tag{display:inline-block;font-size:12px;padding:1px 6px;border-radius:99px;background:#2e4237;color:var(--ink);margin-left:4px}
+.status{font-size:13px;color:var(--mute)}.err{color:#ff8a7a}
+.pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3ddc84;margin-right:6px;animation:p 2s infinite}
+@keyframes p{50%{opacity:.3}}@media(prefers-reduced-motion:reduce){.pulse{animation:none}}
+@media(max-width:600px){.board{grid-template-columns:minmax(0,1fr)}.side .score{font-size:44px}td.n{font-size:20px}}
+</style></head><body>
+<header class="band">
+  <p class="sub" style="margin:0 0 6px"><a href="./index.html" style="color:var(--gold)">← Newt Fantasy</a></p>
+  <h1 id="title">Tonight's game: who's starting for whom</h1>
+  <div class="sub" id="lg">Flight Football · loading…</div>
+  <div class="bar">
+    <label class="sub" for="away">Game</label>
+    <select id="away"></select><span class="sub">at</span><select id="home"></select>
+    <button id="now">Refresh now</button>
+    <span class="status" id="st"></span>
+  </div>
+</header>
+<main>
+  <section class="band" style="padding-top:0">
+    <div class="clock" id="clock"></div>
+    <div class="board" id="board"></div>
+  </section>
+  <section class="band">
+    <h2>Every league matchup, live</h2>
+    <table class="stack"><thead><tr><th>Team</th><th style="text-align:right">Pts</th><th>Opponent</th><th style="text-align:right">Pts</th><th>Tonight</th></tr></thead><tbody id="mt"></tbody></table>
+    <p class="status">Sleeper league scores and the NFL score refresh every 30 seconds while this page is open. Your matchup has the gold edge.</p>
+  </section>
+</main>
+<script>
+{
+const LEAGUE='1387293930491490304', ME=5, API='https://api.sleeper.app/v1';
+const TEAMS='ARI ATL BAL BUF CAR CHI CIN CLE DAL DEN DET GB HOU IND JAX KC LAC LAR LV MIA MIN NE NO NYG NYJ PHI PIT SEA SF TB TEN WAS'.split(' ');
+const TINT={HOU:'#0f3550',PIT:'#4a3a07'};
+// Name/team seed so the board draws fast; anything unknown is looked up from Sleeper once.
+let P={"3451":["Ka'imi Fairbairn","K","HOU"],"7569":["Nico Collins","WR","HOU"],"5892":["David Montgomery","RB","HOU"],"8228":["Jaylen Warren","RB","PIT"]};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const f1=n=>(Math.round((+n||0)*10)/10).toFixed(1);
+let names={}, week=null, game={away:'HOU',home:'PIT'}, nflScore=null, playersLoaded=false;
+try{const g=JSON.parse(localStorage.getItem('snfGame')||'null');if(g&&g.away&&g.home)game=g;}catch(e){}
+for(const id of ['away','home']){$(id).innerHTML=TEAMS.map(t=>`<option${t===game[id]?' selected':''}>${t}</option>`).join('');
+  $(id).onchange=()=>{game[id]=$(id).value;try{localStorage.setItem('snfGame',JSON.stringify(game))}catch(e){}tick()}}
+$('now').onclick=()=>tick();
+const j=u=>fetch(u,{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+
+async function setup(){
+  const [st,users,rosters]=await Promise.all([j(API+'/state/nfl'),j(`${API}/league/${LEAGUE}/users`),j(`${API}/league/${LEAGUE}/rosters`)]);
+  week=st.week;
+  const un={};for(const u of users)un[u.user_id]=(u.metadata&&u.metadata.team_name)||u.display_name;
+  for(const r of rosters)names[r.roster_id]={n:un[r.owner_id]||('Team '+r.roster_id),rec:`${r.settings.wins}-${r.settings.losses}`};
+  $('lg').textContent=`Flight Football · Week ${week}`;
+}
+async function loadPlayers(ids){
+  if(playersLoaded||ids.every(id=>P[id]))return;
+  $('st').textContent='Loading player names (one time)…';
+  const all=await j(API+'/players/nfl');playersLoaded=true;
+  for(const id of ids){const p=all[id];if(p)P[id]=[`${p.first_name} ${p.last_name}`,p.position,p.team||''];}
+}
+async function loadNfl(){
+  try{const d=await j('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
+    const norm=a=>a==='WSH'?'WAS':a;
+    nflScore=null;
+    for(const e of d.events||[]){const c=e.competitions[0];const t={};for(const x of c.competitors)t[norm(x.team.abbreviation)]=x.score;
+      if(game.away in t&&game.home in t){nflScore={a:t[game.away],h:t[game.home],clock:c.status.type.shortDetail}}}
+  }catch(e){nflScore=null}
+}
+function render(ms){
+  const byM={};for(const m of ms)(byM[m.matchup_id]=byM[m.matchup_id]||[]).push(m);
+  const opp=m=>(byM[m.matchup_id]||[]).find(x=>x.roster_id!==m.roster_id);
+  const tonight={[game.away]:[],[game.home]:[]};
+  for(const m of ms)(m.starters||[]).forEach((id,i)=>{
+    if(!id||id==='0')return;
+    const isDef=TEAMS.includes(id);const info=isDef?[id+' D/ST','DEF',id]:P[id];
+    if(!info||!(info[2] in tonight))return;
+    tonight[info[2]].push({id,name:info[0],pos:info[1],pts:(m.starters_points||[])[i]||0,m,o:opp(m)});
+  });
+  $('title').textContent=`${game.away} at ${game.home}: who's starting for whom`;
+  $('clock').textContent=nflScore?nflScore.clock:'';
+  const side=(t,score)=>{const L=tonight[t].sort((a,b)=>b.pts-a.pts);
+    return `<div class="side" style="--tint:${TINT[t]||'#1d2c24'}"><div class="top"><span class="code">${esc(t)}</span><span class="score">${score==null?'':esc(score)}</span></div>
+    ${L.length?L.map(x=>{const me=x.m.roster_id===ME||(x.o&&x.o.roster_id===ME);const a=x.m,b=x.o;
+      return `<div class="p${me?' me':''}"><span class="pts">${f1(x.pts)}</span><div class="nm">${esc(x.name)} <span class="tag">${esc(x.pos)}</span></div>
+      <div class="who">Started by ${esc(names[a.roster_id]?.n)}${a.roster_id===ME?' (you)':''}</div>
+      <div class="vs"><span>${esc(names[a.roster_id]?.n)} <b${a.points>=(b?.points||0)?' class="lead"':''}>${f1(a.points)}</b></span><span>vs</span><span>${esc(b?names[b.roster_id]?.n:'')} <b${b&&b.points>a.points?' class="lead"':''}>${b?f1(b.points):''}</b></span></div></div>`}).join('')
+      :'<div class="empty">No league starters from this team.</div>'}</div>`};
+  $('board').innerHTML=side(game.away,nflScore?.a)+side(game.home,nflScore?.h);
+  const rows=Object.values(byM).map(pair=>{pair.sort((a,b)=>(b.roster_id===ME)-(a.roster_id===ME));return pair});
+  rows.sort((a,b)=>(b.some(x=>x.roster_id===ME))-(a.some(x=>x.roster_id===ME)));
+  const cnt=r=>[...tonight[game.away],...tonight[game.home]].filter(x=>x.m.roster_id===r).length;
+  $('mt').innerHTML=rows.map(([a,b])=>{const mine=a.roster_id===ME||b?.roster_id===ME;const tn=[a,b].filter(Boolean).map(x=>cnt(x.roster_id)?`${esc(names[x.roster_id]?.n)}: ${cnt(x.roster_id)}`:'').filter(Boolean).join(', ');
+    return `<tr class="${mine?'mine':''}"><td>${esc(names[a.roster_id]?.n)} <span class="sub">${esc(names[a.roster_id]?.rec)}</span></td><td class="n${a.points>=(b?.points||0)?' lead':''}">${f1(a.points)}</td>
+    <td>${b?esc(names[b.roster_id]?.n)+' <span class="sub">'+esc(names[b.roster_id]?.rec)+'</span>':''}</td><td class="n${b&&b.points>a.points?' lead':''}">${b?f1(b.points):''}</td><td class="sub">${tn||'None'}</td></tr>`}).join('');
+}
+let busy=false;
+async function tick(){
+  if(busy)return;busy=true;
+  try{
+    if(week==null)await setup();
+    const [ms]=await Promise.all([j(`${API}/league/${LEAGUE}/matchups/${week}`),loadNfl()]);
+    const ids=[...new Set(ms.flatMap(m=>m.starters||[]))].filter(id=>id&&id!=='0'&&!TEAMS.includes(id));
+    await loadPlayers(ids);
+    render(ms);
+    $('st').innerHTML=`<span class="pulse"></span>Updated ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'})}`;
+  }catch(e){$('st').innerHTML=`<span class="err">Couldn't reach Sleeper (${esc(e.message)}). Retrying in 30 s.</span>`}
+  busy=false;
+}
+tick();setInterval(tick,30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+}
+</script>
+</body></html>
