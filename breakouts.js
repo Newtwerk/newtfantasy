@@ -100,6 +100,12 @@
     const ids = new Set();
     played.forEach(x => Object.keys(x.d.p).forEach(id => ids.add(id)));
     for (const id in db) if (BPOS.includes(db[id].p) && db[id].t) ids.add(id);
+    /* Team targets per week, for target share. */
+    const tmTgt = {};
+    played.forEach(({ w, d }) => {
+      const t = tmTgt[w] = {};
+      for (const id in d.p) { const r = d.p[id]; t[r[0]] = (t[r[0]] || 0) + r[2]; }
+    });
     ids.forEach(id => {
       const p = db[id];
       if (!p || !BPOS.includes(p.p)) return;
@@ -109,8 +115,8 @@
         const tm = r ? r[0] : p.t;
         const ts = d.teams[tm];
         if (!ts) return; /* bye or game not played yet */
-        if (r) g.push({ w, s: r[1] / ts, tgt: r[2], car: r[3], pa: r[4], pts: r[5] + r[6] * recPts, tm });
-        else if (tm === p.t) g.push({ w, s: 0, tgt: 0, car: 0, pa: 0, pts: 0, tm });
+        if (r) g.push({ w, s: r[1] / ts, tgt: r[2], ts: tmTgt[w][tm] ? r[2] / tmTgt[w][tm] : 0, car: r[3], pa: r[4], pts: r[5] + r[6] * recPts, tm });
+        else if (tm === p.t) g.push({ w, s: 0, tgt: 0, ts: 0, car: 0, pa: 0, pts: 0, tm });
       });
       if (g.length) usage[id] = g;
     });
@@ -130,6 +136,8 @@
         cP: avg(prevPlayed.map(x => x.car)),
         recent: avg(g.slice(-2).map(x => x.s)),
         role: avg(g.filter(x => x.s > 0).slice(-3).map(x => x.s)),
+        tsh: avg(g.filter(x => x.s > 0).slice(-3).map(x => x.ts)),
+        tshL: last ? last.ts : 0,
         ptsAvg: avg(g.filter(x => x.s > 0).map(x => x.pts)),
         everHigh: g.slice(0, -1).some(x => x.s >= 0.7)
       };
@@ -177,6 +185,29 @@
       if (!starters.length) starters = grp.filter(x => x.p.o === 1).slice(0, NSTART[pos]);
       const startIds = new Set(starters.map(x => x.id));
       const used = new Set();
+      if (pos === 'WR') {
+        /* WR1 down: the targets go to the next WR in the pecking order (usually the WR2),
+           not to the depth-chart fill-in who takes the empty WR3 snaps. */
+        starters.filter(x => hurt(x.p)).sort((a, b) => b.u.tsh - a.u.tsh).forEach(st => {
+          /* Pecking order from the starter's last 3 games, before the injury shifted things. */
+          const wks = new Set(st.u.g.filter(gm => gm.s > 0).slice(-3).map(gm => gm.w));
+          const share = x => avg(x.u.g.filter(gm => wks.has(gm.w)).map(gm => gm.ts));
+          const stShare = share(st);
+          if (stShare < 0.15) return; /* a low-target WR sitting frees up little */
+          const pool = grp.filter(x => x.id !== st.id && !used.has(x.id) && (!hurt(x.p) || x.p.i === 'Questionable') && x.u.g.some(gm => gm.s > 0))
+            .map(x => Object.assign(x, { sh: share(x) }))
+            .sort((a, b) => b.sh - a.sh || b.u.role - a.u.role);
+          const next = pool[0];
+          if (!next || coverSeen.has(next.id)) return;
+          used.add(next.id);
+          coverSeen.add(next.id);
+          const rank = pool.indexOf(next) === 0 && stShare >= next.sh ? 2 : grp.filter(x => share(x) > next.sh).length + 1;
+          cover.push({ id: next.id, starter: st.p, starterU: st.u, sev: hurt(st.p), wr: true, rank, rostered: !available(next.id),
+            stShare, nextShare: next.sh,
+            score: hurt(st.p) * Math.max(st.u.ptsAvg, 4) + next.sh * 30 + (proj[next.id] || 0) });
+        });
+        continue;
+      }
       starters.filter(x => hurt(x.p)).forEach(st => {
         const sev = hurt(st.p);
         const pool = grp.filter(x => !startIds.has(x.id) && !used.has(x.id) && !hurt(x.p) || (!startIds.has(x.id) && !used.has(x.id) && x.p.i === 'Questionable'));
@@ -187,9 +218,9 @@
         const next = pool[0];
         if (!next) return;
         used.add(next.id);
-        if (!available(next.id) || coverSeen.has(next.id)) return;
+        if (coverSeen.has(next.id)) return;
         coverSeen.add(next.id);
-        cover.push({ id: next.id, starter: st.p, starterU: st.u, sev,
+        cover.push({ id: next.id, starter: st.p, starterU: st.u, sev, rostered: !available(next.id),
           score: sev * Math.max(st.u.ptsAvg, 4) + next.u.sL * 10 + (proj[next.id] || 0) });
       });
     }
@@ -201,12 +232,14 @@
       if (!u.last || u.last.w < latest - 1) continue;
       const hi = SNAP_HIGH[p.p];
       const jump = u.sL - u.sP;
-      if (u.sL >= hi && (jump >= 0.2 || (p.y === 0 && !u.everHigh))) {
+      /* WR/TE: snaps alone don't score. Need real targets too (filters WR3 fill-ins). */
+      const catches = p.p !== 'WR' && p.p !== 'TE' || u.last.tgt >= 6 || u.tshL >= 0.18;
+      if (catches && u.sL >= hi && (jump >= 0.2 || (p.y === 0 && !u.everHigh))) {
         const rookie = p.y === 0 && !u.everHigh;
         addBet(id, rookie ? 'Rookie 70%+' : 'Snap jump',
           `Snaps ${pct(u.sP)} → ${pct(u.sL)} (wk ${u.last.w})${rookie ? ', first time over 70% as a rookie' : ''}`,
           40 + jump * 60 + (rookie ? 15 : 0));
-      } else if (jump >= 0.3 && u.sL >= hi - 0.15) {
+      } else if (catches && jump >= 0.3 && u.sL >= hi - 0.15) {
         addBet(id, 'Snap jump', `Snaps ${pct(u.sP)} → ${pct(u.sL)} (wk ${u.last.w})`, 20 + jump * 50);
       }
       if ((p.p === 'WR' || p.p === 'TE' || p.p === 'RB') && u.last.tgt >= 8 && u.last.tgt >= u.tP + 4) {
@@ -224,7 +257,7 @@
     for (const k in groups) {
       const grp = groups[k].map(id => ({ id, p: db[id], u: summary(id) }));
       const top = grp.find(x => x.p.o === 1);
-      if (!top || !available(top.id)) continue;
+      if (!top || !available(top.id) || top.p.p === 'WR') continue;
       const leader = grp.filter(x => x.id !== top.id).sort((a, b) => b.u.recent - a.u.recent)[0];
       if (!leader || leader.u.recent < 0.5 || top.u.recent >= leader.u.recent) continue;
       if (SEVERITY[leader.p.i] >= 2 || (leader.p.a && leader.p.a !== 'Active')) continue; /* that's injury cover */
@@ -239,7 +272,8 @@
         last: u.last, proj: proj[x.id], hot: hot[x.id], news: headlineFor(p.n)
       }, extra);
     };
-    const coverList = cover.sort((a, b) => b.score - a.score).map(x => finish(x, {
+    const coverList = cover.sort((a, b) => (a.rostered - b.rostered) || b.score - a.score).map(x => finish(x, {
+      wr: x.wr, rank: x.rank, rostered: x.rostered, starterTsh: x.stShare, tsh: x.nextShare,
       starterName: x.starter.n, starterStatus: x.starter.i || x.starter.a, starterBody: x.starter.ib,
       starterSnaps: x.starterU.role, tags: (bets[x.id] || {}).tags || [], why: (bets[x.id] || {}).why || [], starterPts: x.starterU.ptsAvg, sev: x.sev,
       starterNews: headlineFor(x.starter.n), score: x.score
@@ -257,6 +291,8 @@
   .bo li.bo-pick{box-shadow:inset 4px 0 0 var(--accent)}
   .bo-pick .bo-flag{display:inline-block;margin-bottom:2px;padding:1px 8px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;font-weight:800;letter-spacing:.03em;text-transform:uppercase}
   .bo li{align-items:flex-start}
+  .bo li.bo-pos{padding:6px 14px;background:var(--bg);font-size:12px;font-weight:800;letter-spacing:.05em;color:var(--mute);box-shadow:inset 4px 0 0 var(--c)}
+  .bo li.bo-owned{opacity:.72}
   .bo .who b{white-space:normal}
   .bo .why{display:block;color:var(--ink);font-size:13px;margin-top:3px}
   .bo .trend{display:block;color:var(--mute);font-size:12px;margin-top:2px;font-variant-numeric:tabular-nums}
@@ -302,24 +338,39 @@
   }
 
   function coverItem(x, i) {
+    const pick = x.pick;
     const sevTxt = `${esc(x.starterStatus || 'Hurt')}${x.starterBody ? ' (' + esc(x.starterBody) + ')' : ''}`;
     const watch = x.sev >= 3 ? 'Starter ruled out or on IR.' : 'Watch the Wed-Fri practice reports.';
-    return `<li${i === 0 ? ' class="bo-pick"' : ''} data-p="${x.pos}"><span class="chip">${x.pos}</span><div class="who">
-      ${i === 0 ? '<span class="bo-flag">Pick of the week</span>' : ''}<b>${esc(x.n)}</b><small>${metaHtml(x)}${x.tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join('')}</small>
-      <span class="why">Backup to <b style="display:inline">${esc(x.starterName)}</b>: <span class="sev${x.sev}">${sevTxt}</span>. Starter's role: ${pct(x.starterSnaps)} snaps, ${x.starterPts.toFixed(1)} pts/game. ${watch}</span>
+    const ord = ['', '1st', '2nd', '3rd', '4th', '5th'][x.rank] || x.rank + 'th';
+    const why = x.wr
+      ? `Next in line for targets with <b style="display:inline">${esc(x.starterName)}</b> <span class="sev${x.sev}">${sevTxt}</span>. ${esc(x.starterName)} draws ${pct(x.starterTsh)} of targets; ${esc(x.n)} draws ${pct(x.tsh)}, ${ord} on the team in those games. ${watch}`
+      : `Backup to <b style="display:inline">${esc(x.starterName)}</b>: <span class="sev${x.sev}">${sevTxt}</span>. Starter's role: ${pct(x.starterSnaps)} snaps, ${x.starterPts.toFixed(1)} pts/game. ${watch}`;
+    return `<li class="${pick ? 'bo-pick' : ''}${x.rostered ? ' bo-owned' : ''}" data-p="${x.pos}"><span class="chip">${x.pos}</span><div class="who">
+      ${pick ? '<span class="bo-flag">Pick of the week</span>' : ''}<b>${esc(x.n)}</b><small>${x.rostered ? '<span class="tagpill">Rostered</span>' : ''}${metaHtml(x)}${x.tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join('')}</small>
+      <span class="why">${why}</span>
       ${x.why.length ? `<span class="why">${x.why.map(esc).join('. ')}.</span>` : ''}${usageLine(x)}${newsHtml(x.starterNews, 'Starter news')}${newsHtml(x.news, 'News')}
     </div>${rightCol(x)}</li>`;
   }
   function betItem(x, i) {
-    return `<li${i === 0 ? ' class="bo-pick"' : ''} data-p="${x.pos}"><span class="chip">${x.pos}</span><div class="who">
-      ${i === 0 ? '<span class="bo-flag">Pick of the week</span>' : ''}<b>${esc(x.n)}</b><small>${metaHtml(x)}${x.tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join('')}</small>
+    return `<li${x.pick ? ' class="bo-pick"' : ''} data-p="${x.pos}"><span class="chip">${x.pos}</span><div class="who">
+      ${x.pick ? '<span class="bo-flag">Pick of the week</span>' : ''}<b>${esc(x.n)}</b><small>${metaHtml(x)}${x.tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join('')}</small>
       <span class="why">${x.why.map(esc).join('. ')}.</span>
       ${usageLine(x)}${newsHtml(x.news, 'News')}
     </div>${rightCol(x)}</li>`;
   }
 
+  /* Grouped by position (QB, RB, WR, TE); best first inside each group.
+     Pick of the week = best available player in the whole list. */
   function section(title, sub, items, fn, empty) {
-    const list = items.length ? items.map(fn).join('') : `<li><div class="who"><b>${empty}</b></div></li>`;
+    const pickId = (items.find(x => !x.rostered) || {}).id;
+    const sorted = items.map(x => Object.assign({}, x, { pick: x.id === pickId }))
+      .sort((a, b) => BPOS.indexOf(a.pos) - BPOS.indexOf(b.pos));
+    let list = '', lastPos = '';
+    sorted.forEach((x, i) => {
+      if (x.pos !== lastPos) { list += `<li class="bo-pos" data-p="${x.pos}"><span>${x.pos}</span></li>`; lastPos = x.pos; }
+      list += fn(x, i);
+    });
+    if (!items.length) list = `<li><div class="who"><b>${empty}</b></div></li>`;
     return `<div class="msec"><span>${title}</span><span>${items.length}</span></div><p class="waiver-subtitle" style="margin:0 0 8px">${sub}</p><article class="card bo"><ul>${list}</ul></article>`;
   }
 
@@ -329,8 +380,8 @@
     const seg = ['ALL', ...BPOS].map(p => `<button type="button" data-bo="${p}" aria-pressed="${posFilter === p}">${p === 'ALL' ? 'All' : p}</button>`).join('');
     el.innerHTML = `
       <div class="bar bo-filter"><div class="seg" role="group" aria-label="Position">${seg}</div><button type="button" class="ghost" id="bo-refresh">Refresh</button></div>
-      <p class="waiver-subtitle">Available in your league only. Usage through week ${r.latest}; projections are for week ${r.projWeek}. Waivers run Tuesday night, so claims go in before Wednesday practice reports.</p>
-      ${section('Injury cover', 'Backups to hurt starters, ranked by how big the open role is and how sure the starter is to sit.', cover, coverItem, 'No available backups to injured starters right now.')}
+      <p class="waiver-subtitle">Breakout bets are available in your league only. Injury cover also shows who gets the work when that player is already rostered, marked Rostered. Usage through week ${r.latest}; projections are for week ${r.projWeek}. Waivers run Tuesday night, so claims go in before Wednesday practice reports.</p>
+      ${section('Injury cover', 'Who gains when a starter sits. For WRs that is the next receiver in the target pecking order (usually the WR2), not the depth-chart fill-in.', cover, coverItem, 'No available backups to injured starters right now.')}
       ${section('Breakout bets', 'Snap share jumps (rookies crossing 70% stand out), rising targets or carries, and depth chart moves.', bets, betItem, 'No usage jumps among available players this week.')}
       <p class="bo-note">Snaps, targets and carries come from Sleeper’s weekly stats, which fill in once each game ends. Depth charts and injury tags are Sleeper’s and can trail breaking news by a few hours, so check the headlines before you claim. Headlines are ESPN’s. Loaded ${r.at.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</p>`;
     el.querySelectorAll('[data-bo]').forEach(b => b.addEventListener('click', () => { posFilter = b.dataset.bo; paint(el, r); }));
