@@ -13,7 +13,7 @@
   const SNAP_HIGH = { QB: 0.8, RB: 0.65, WR: 0.7, TE: 0.7 };
   const SEVERITY = { Out: 3, IR: 3, PUP: 3, Sus: 3, NA: 3, Doubtful: 2, Questionable: 1 };
   const NEWS = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/news?limit=100';
-  const LOOKBACK = 5;
+  const LOOKBACK = 8;
   let posFilter = 'ALL';
   let lastResult = null;
 
@@ -126,11 +126,14 @@
     const summarize = id => {
       const g = usage[id] || [];
       const last = g[g.length - 1], prev = g.slice(-4, -1);
-      const prevPlayed = prev.filter(x => x.s > 0);
+      /* Baseline = the player's last 3 games actually played before this one.
+         Missed weeks (injury, inactive) are skipped, so a starter returning
+         from a short absence compares against his old role, not the zero. */
+      const prevPlayed = g.slice(0, -1).filter(x => x.s > 0).slice(-3);
       return {
         g, last, prev,
         sL: last ? last.s : 0,
-        sP: avg(prev.map(x => x.s)),
+        sP: avg(prevPlayed.map(x => x.s)),
         sPmax: Math.max(0, ...prev.map(x => x.s)),
         tP: avg(prevPlayed.map(x => x.tgt)),
         cP: avg(prevPlayed.map(x => x.car)),
