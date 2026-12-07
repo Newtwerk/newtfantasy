@@ -49,6 +49,10 @@ tr.mine td{background:rgba(255,200,61,.1)}tr.mine td:first-child{box-shadow:inse
 .gm{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:3px 8px;font-size:13px;line-height:1.3}
 .gm b{font-family:"Barlow Condensed";font-size:17px}.gm .clk{color:var(--mute);margin-left:4px}
 .gm.live{border-color:#3ddc84}
+.seg{display:inline-flex;margin-top:6px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{min-height:34px;padding:2px 12px;font-size:14px;border:0;border-radius:0;background:transparent;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--gold);color:#1a1400;font-weight:600}
+.mu .pl.up{opacity:.6}.mu .pl.up b{font-family:Barlow,sans-serif;font-size:11px;font-weight:400;color:var(--mute);white-space:nowrap;flex:none}
 .pl .tc{font-size:11px;opacity:.75}
 .score-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .score-h .t{font-family:"Barlow Condensed";font-weight:800;font-size:30px;line-height:1}
@@ -73,11 +77,12 @@ details.byteam{margin-top:10px}details.byteam summary{cursor:pointer;color:var(-
   <p class="sub" style="margin:0"><a href="./index.html" style="color:var(--gold)">← Newt Fantasy</a> · <span id="lg">Flight Football · loading…</span></p>
   <div class="ghead"><h1 id="title">Live games</h1><button id="now">Refresh</button><span class="status" id="st"></span></div>
   <div class="games" id="games"></div>
+  <div class="seg" role="group" aria-label="Players to show"><button type="button" id="v-now" aria-pressed="true">Playing now</button><button type="button" id="v-all" aria-pressed="false">+ Yet to play</button></div>
 </header>
 <main>
   <section class="band" style="padding-top:0">
     <div id="mt"></div>
-    <p class="status" style="margin:4px 0 0">Players listed are each team's starters in the games shown above. Refreshes every 30 s. Your matchup has the gold edge.</p>
+    <p class="status" style="margin:4px 0 0">Players are each team's starters in the games above. “+ Yet to play” adds faded starters with their kickoff time. Refreshes every 30 s. Your matchup has the gold edge.</p>
     <details class="byteam"><summary>Starters by NFL team</summary><div class="board" id="board"></div></details>
   </section>
 </main>
@@ -91,7 +96,11 @@ let P={"3451":["Ka'imi Fairbairn","K","HOU"],"7569":["Nico Collins","WR","HOU"],
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const f1=n=>(Math.round((+n||0)*10)/10).toFixed(1);
-let names={}, week=null, games=[], gamesLive=false, playersLoaded=false;
+let names={}, week=null, games=[], allGames=[], gamesLive=false, playersLoaded=false, lastMs=null;
+let showUp=false;try{showUp=localStorage.getItem('snfShowUp')==='1'}catch(e){}
+const setView=v=>{showUp=v;try{localStorage.setItem('snfShowUp',v?'1':'0')}catch(e){}
+  $('v-now').setAttribute('aria-pressed',!v);$('v-all').setAttribute('aria-pressed',v);if(lastMs)render(lastMs)};
+$('v-now').onclick=()=>setView(false);$('v-all').onclick=()=>setView(true);setView(showUp);
 $('now').onclick=()=>tick();
 const j=u=>fetch(u,{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
 
@@ -117,16 +126,22 @@ async function loadNfl(){
     const live=all.filter(g=>g.state==='in');
     const today=new Date().toDateString();
     gamesLive=live.length>0;
+    allGames=all;
     games=gamesLive?live:all.filter(g=>g.date.toDateString()===today);
-  }catch(e){games=[];gamesLive=false}
+  }catch(e){games=[];allGames=[];gamesLive=false}
 }
 function render(ms){
+  lastMs=ms;
+  // Starters whose NFL game this week hasn't kicked off yet (e.g. Monday night), keyed by team.
+  const upTeam={};for(const g of allGames)if(g.state==='pre'&&!games.includes(g)){const k=g.date.toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'});upTeam[g.away]=k;upTeam[g.home]=k;}
+  const upcoming=[];
   const byM={};for(const m of ms)(byM[m.matchup_id]=byM[m.matchup_id]||[]).push(m);
   const opp=m=>(byM[m.matchup_id]||[]).find(x=>x.roster_id!==m.roster_id);
   const tonight={};for(const g of games){tonight[g.away]=[];tonight[g.home]=[];}
   for(const m of ms)(m.starters||[]).forEach((id,i)=>{
     if(!id||id==='0')return;
     const isDef=TEAMS.includes(id);const info=isDef?[id+' D/ST','DEF',id]:P[id];
+    if(info&&showUp&&upTeam[info[2]]&&!(info[2] in tonight)){upcoming.push({id,name:info[0],pos:info[1],team:info[2],ko:upTeam[info[2]],m});return;}
     if(!info||!(info[2] in tonight))return;
     tonight[info[2]].push({id,name:info[0],pos:info[1],pts:(m.starters_points||[])[i]||0,m,o:opp(m)});
   });
@@ -145,8 +160,10 @@ function render(ms){
   const all=Object.values(tonight).flat();
   const short=n=>{const w=String(n).split(' ');return w.length>1&&!/D\/ST$/.test(n)?w[0][0]+'. '+w.slice(1).join(' '):n};
   const col=(x,o)=>{if(!x)return '<div></div>';const L=all.filter(p=>p.m.roster_id===x.roster_id).sort((p,q)=>q.pts-p.pts);
+    const U=upcoming.filter(p=>p.m.roster_id===x.roster_id);
     return `<div><div class="tm"><span class="nmx">${esc(names[x.roster_id]?.n)}</span><b${x.points>=(o?.points||0)?' class="lead"':''}>${f1(x.points)}</b></div>
-    <div class="col">${L.length?L.map(p=>`<div class="pl"><span>${esc(short(p.name))} · ${esc(p.pos)} <span class="tc">${esc(p.pos==='DEF'?'':P[p.id]?.[2]||'')}</span></span><b>${f1(p.pts)}</b></div>`).join(''):'<div class="none">No one playing</div>'}</div></div>`};
+    <div class="col">${L.length?L.map(p=>`<div class="pl"><span>${esc(short(p.name))} · ${esc(p.pos)} <span class="tc">${esc(p.pos==='DEF'?'':P[p.id]?.[2]||'')}</span></span><b>${f1(p.pts)}</b></div>`).join(''):(U.length?'':'<div class="none">No one playing</div>')}
+    ${U.map(p=>`<div class="pl up"><span>${esc(short(p.name))} · ${esc(p.pos)} <span class="tc">${esc(p.pos==='DEF'?'':p.team)}</span></span><b>${esc(p.ko)}</b></div>`).join('')}</div></div>`};
   $('mt').innerHTML=rows.map(([a,b])=>{const mine=a.roster_id===ME||b?.roster_id===ME;
     return `<div class="mu${mine?' mine':''}"><div class="row">${col(a,b)}${col(b,a)}</div></div>`}).join('');
 }
