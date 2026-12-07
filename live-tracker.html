@@ -12,7 +12,7 @@
 :root{color-scheme:dark;--bg:#0c1410;--panel:#16211b;--ink:#eef3ee;--mute:#9fb0a5;--line:#2a3a31;--gold:#ffc83d;--me:#ffc83d}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
-.band{padding:20px max(4vw,14px)}
+.band{padding:10px max(3vw,10px)}
 h1,h2,.num{font-family:"Barlow Condensed",Barlow,sans-serif}
 h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:0 0 4px;text-wrap:balance}
 h2{font-size:22px;margin:0 0 10px}
@@ -43,28 +43,40 @@ tr.mine td{background:rgba(255,200,61,.1)}tr.mine td:first-child{box-shadow:inse
 .status{font-size:13px;color:var(--mute)}.err{color:#ff8a7a}
 .pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3ddc84;margin-right:6px;animation:p 2s infinite}
 @keyframes p{50%{opacity:.3}}@media(prefers-reduced-motion:reduce){.pulse{animation:none}}
+.score-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.score-h .t{font-family:"Barlow Condensed";font-weight:800;font-size:30px;line-height:1}
+.score-h .clk{color:var(--mute);font-size:14px}
+.ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.ctl select,.ctl button{min-height:36px;padding:2px 8px;font-size:15px}
+.mu{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:6px 8px;margin-bottom:6px}
+.mu.mine{border-color:var(--me);box-shadow:inset 3px 0 0 var(--me)}
+.mu .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.mu .tm{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-weight:600;font-size:14px;line-height:1.2}
+.mu .tm .nmx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mu .tm b{font-family:"Barlow Condensed";font-weight:800;font-size:22px;line-height:1}
+.mu .pl{display:flex;justify-content:space-between;gap:6px;font-size:13px;line-height:1.35;color:var(--mute)}
+.mu .pl span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mu .pl b{color:var(--ink);font-family:"Barlow Condensed";font-size:16px;font-weight:600}
+.mu .none{font-size:12px;color:var(--mute);opacity:.7}
+.mu .col{border-top:1px solid var(--line);margin-top:4px;padding-top:3px}
+details.byteam{margin-top:10px}details.byteam summary{cursor:pointer;color:var(--mute);font-size:14px;padding:6px 0}
 @media(max-width:600px){.board{grid-template-columns:minmax(0,1fr)}.side .score{font-size:44px}td.n{font-size:20px}}
 </style></head><body>
 <header class="band">
-  <p class="sub" style="margin:0 0 6px"><a href="./index.html" style="color:var(--gold)">← Newt Fantasy</a></p>
-  <h1 id="title">Tonight's game: who's starting for whom</h1>
-  <div class="sub" id="lg">Flight Football · loading…</div>
-  <div class="bar">
+  <p class="sub" style="margin:0"><a href="./index.html" style="color:var(--gold)">← Newt Fantasy</a> · <span id="lg">Flight Football · loading…</span></p>
+  <h1 class="score-h"><span class="t" id="title">HOU at PIT</span><span class="clk" id="clock"></span></h1>
+  <div class="ctl">
     <label class="sub" for="away">Game</label>
     <select id="away"></select><span class="sub">at</span><select id="home"></select>
-    <button id="now">Refresh now</button>
+    <button id="now">Refresh</button>
     <span class="status" id="st"></span>
   </div>
 </header>
 <main>
   <section class="band" style="padding-top:0">
-    <div class="clock" id="clock"></div>
-    <div class="board" id="board"></div>
-  </section>
-  <section class="band">
-    <h2>Every league matchup, live</h2>
-    <table class="stack"><thead><tr><th>Team</th><th style="text-align:right">Pts</th><th>Opponent</th><th style="text-align:right">Pts</th><th>Tonight</th></tr></thead><tbody id="mt"></tbody></table>
-    <p class="status">Sleeper league scores and the NFL score refresh every 30 seconds while this page is open. Your matchup has the gold edge.</p>
+    <div id="mt"></div>
+    <p class="status" style="margin:4px 0 0">Players listed are each team's starters in tonight's game. Refreshes every 30 s. Your matchup has the gold edge.</p>
+    <details class="byteam"><summary>Starters by NFL team</summary><div class="board" id="board"></div></details>
   </section>
 </main>
 <script>
@@ -115,7 +127,7 @@ function render(ms){
     if(!info||!(info[2] in tonight))return;
     tonight[info[2]].push({id,name:info[0],pos:info[1],pts:(m.starters_points||[])[i]||0,m,o:opp(m)});
   });
-  $('title').textContent=`${game.away} at ${game.home}: who's starting for whom`;
+  $('title').textContent=nflScore?`${game.away} ${nflScore.a} · ${game.home} ${nflScore.h}`:`${game.away} at ${game.home}`;
   $('clock').textContent=nflScore?nflScore.clock:'';
   const side=(t,score)=>{const L=tonight[t].sort((a,b)=>b.pts-a.pts);
     return `<div class="side" style="--tint:${TINT[t]||'#1d2c24'}"><div class="top"><span class="code">${esc(t)}</span><span class="score">${score==null?'':esc(score)}</span></div>
@@ -127,10 +139,13 @@ function render(ms){
   $('board').innerHTML=side(game.away,nflScore?.a)+side(game.home,nflScore?.h);
   const rows=Object.values(byM).map(pair=>{pair.sort((a,b)=>(b.roster_id===ME)-(a.roster_id===ME));return pair});
   rows.sort((a,b)=>(b.some(x=>x.roster_id===ME))-(a.some(x=>x.roster_id===ME)));
-  const cnt=r=>[...tonight[game.away],...tonight[game.home]].filter(x=>x.m.roster_id===r).length;
-  $('mt').innerHTML=rows.map(([a,b])=>{const mine=a.roster_id===ME||b?.roster_id===ME;const tn=[a,b].filter(Boolean).map(x=>cnt(x.roster_id)?`${esc(names[x.roster_id]?.n)}: ${cnt(x.roster_id)}`:'').filter(Boolean).join(', ');
-    return `<tr class="${mine?'mine':''}"><td>${esc(names[a.roster_id]?.n)} <span class="sub">${esc(names[a.roster_id]?.rec)}</span></td><td class="n${a.points>=(b?.points||0)?' lead':''}">${f1(a.points)}</td>
-    <td>${b?esc(names[b.roster_id]?.n)+' <span class="sub">'+esc(names[b.roster_id]?.rec)+'</span>':''}</td><td class="n${b&&b.points>a.points?' lead':''}">${b?f1(b.points):''}</td><td class="sub">${tn||'None'}</td></tr>`}).join('');
+  const all=[...tonight[game.away],...tonight[game.home]];
+  const short=n=>{const w=String(n).split(' ');return w.length>1&&!/D\/ST$/.test(n)?w[0][0]+'. '+w.slice(1).join(' '):n};
+  const col=(x,o)=>{if(!x)return '<div></div>';const L=all.filter(p=>p.m.roster_id===x.roster_id).sort((p,q)=>q.pts-p.pts);
+    return `<div><div class="tm"><span class="nmx">${esc(names[x.roster_id]?.n)}</span><b${x.points>=(o?.points||0)?' class="lead"':''}>${f1(x.points)}</b></div>
+    <div class="col">${L.length?L.map(p=>`<div class="pl"><span>${esc(short(p.name))} · ${esc(p.pos)}</span><b>${f1(p.pts)}</b></div>`).join(''):'<div class="none">No one tonight</div>'}</div></div>`};
+  $('mt').innerHTML=rows.map(([a,b])=>{const mine=a.roster_id===ME||b?.roster_id===ME;
+    return `<div class="mu${mine?' mine':''}"><div class="row">${col(a,b)}${col(b,a)}</div></div>`}).join('');
 }
 let busy=false;
 async function tick(){
